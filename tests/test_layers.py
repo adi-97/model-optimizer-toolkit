@@ -240,6 +240,44 @@ def test_ledger_dedups_prices_and_attributes_misses():
     assert advice["cheaper"] in ("5m", "1h") and advice["cache_usd_1h"] > 0
 
 
+def test_ledger_tool_results_and_carry():
+    root = tempfile.mkdtemp()
+    opus = "claude-opus-5-5"
+
+    def call(mid, req, ts, tid, name, given):
+        r = assistant("s2", mid, req, opus, ts, u(5, w1h=1000, out=10))
+        r["message"]["content"] = [{"type": "tool_use", "id": tid, "name": name, "input": given}]
+        return r
+
+    def result(ts, tid, content):
+        return {"type": "user", "sessionId": "s2", "timestamp": ts,
+                "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": content}]}}
+
+    records = [
+        call("m1", "r1", "2026-11-10T10:00:00Z", "t1", "Read", {"file_path": "/a.py"}),
+        result("2026-11-10T10:00:05Z", "t1", "x" * 4000),
+        result("2026-11-10T10:00:05Z", "t1", "x" * 4000),
+        call("m2", "r2", "2026-11-10T10:01:00Z", "t2", "Bash", {"command": "pytest -q   tests"}),
+        result("2026-11-10T10:01:05Z", "t2", [{"type": "text", "text": "y" * 400}]),
+        call("m3", "r3", "2026-11-10T10:02:00Z", "t3", "Read", {"file_path": "/a.py", "offset": 10}),
+        result("2026-11-10T10:02:05Z", "t3", "z" * 40),
+        {"type": "system", "subtype": "compact_boundary", "sessionId": "s2", "timestamp": "2026-11-10T10:03:00Z"},
+        assistant("s2", "m4", "r4", opus, "2026-11-10T10:04:00Z", u(5, w1h=500, out=10)),
+    ]
+    write(os.path.join(root, ledger.project_slug("/proj"), "s2.jsonl"), "\n".join(json.dumps(r) for r in records))
+    files = ledger.session_files("/proj", root=root)
+    rows, compactions, _ = ledger.read_requests(files)
+    results = ledger.tool_results(files)
+    assert [r["id"] for r in results] == ["t1", "t2", "t3"]
+    first, bash = results[0], results[1]
+    assert first["tokens"] == 1000 and bash["tokens"] == 100 and bash["target"] == "pytest -q tests"
+    summary = {t["tool"]: t for t in ledger.tool_summary(results, rows, compactions)}
+    assert first["carried"] == 1 and bash["carried"] == 0
+    assert abs(first["usd"] - (1000 * 4.0 * 2.0 + 1000 * 0.20) / 1e6) < 1e-12
+    assert summary["Read"]["calls"] == 2 and summary["Read"]["repeats"] == 1
+    assert summary["Read"]["repeat_tokens"] == 10 and summary["Bash"]["carried_tokens"] == 0
+
+
 def test_doctor_finds_prefix_cache_and_conflict_issues():
     target, home = tempfile.mkdtemp(), tempfile.mkdtemp()
     write(os.path.join(target, "CLAUDE.md"), "# Notes\n@docs/extra.md\n" + "line\n" * 250 + "<!-- " + "z" * 9000 + " -->\n")

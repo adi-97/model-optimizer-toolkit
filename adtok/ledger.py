@@ -254,3 +254,86 @@ def ttl_advice(rows, pricing=None):
     best = min(result, key=result.get)
     return {"cache_usd_5m": result["5m"], "cache_usd_1h": result["1h"], "cheaper": best,
             "saving_usd": abs(result["5m"] - result["1h"])}
+
+
+def tool_target(given):
+    given = given if isinstance(given, dict) else {}
+    for key in ("file_path", "path", "pattern", "url", "skill"):
+        if isinstance(given.get(key), str) and given[key]:
+            return given[key]
+    if isinstance(given.get("command"), str):
+        return " ".join(given["command"].split())[:60]
+    return ""
+
+
+def result_chars(content):
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(len(c.get("text") or "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    return 0
+
+
+def tool_results(paths, since=0):
+    calls, results = {}, {}
+    for path in paths:
+        for r in iter_records(path):
+            content = (r.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            agent = r.get("agentId") if r.get("isSidechain") else "main"
+            ts = parse_ts(r.get("timestamp")) or 0
+            for c in content:
+                if not isinstance(c, dict):
+                    continue
+                if r.get("type") == "assistant" and c.get("type") == "tool_use" and c.get("id"):
+                    given = c.get("input") if isinstance(c.get("input"), dict) else {}
+                    calls[c["id"]] = {"tool": c.get("name") or "?", "target": tool_target(given)}
+                elif r.get("type") == "user" and c.get("type") == "tool_result" and c.get("tool_use_id"):
+                    chars = result_chars(c.get("content"))
+                    prev = results.get(c["tool_use_id"])
+                    if prev and prev["chars"] >= chars:
+                        continue
+                    results[c["tool_use_id"]] = {"id": c["tool_use_id"], "session": r.get("sessionId"),
+                                                 "agent": agent, "ts": ts, "chars": chars, "tokens": chars // 4}
+    out = []
+    for key, res in results.items():
+        if res["ts"] < since:
+            continue
+        out.append(dict(res, **calls.get(key, {"tool": "?", "target": ""})))
+    return sorted(out, key=lambda x: x["ts"])
+
+
+def tool_summary(results, rows, compactions=None, pricing=None):
+    compactions, pricing = compactions or {}, pricing or Pricing()
+    by_stream = streams(rows)
+    tools, seen = {}, {}
+    for res in results:
+        later = [row for row in by_stream.get((res["session"], res["agent"]), []) if row["ts"] > res["ts"]]
+        if res["agent"] == "main":
+            cut = min((t for t in compactions.get(res["session"], []) if t > res["ts"]), default=None)
+            if cut is not None:
+                later = [row for row in later if row["ts"] < cut]
+        usd = 0.0
+        for i, row in enumerate(later):
+            price = pricing.lookup(row["model"]) or {"input": 0}
+            if i == 0:
+                usd += res["tokens"] * price["input"] * (2.0 if row["write_1h"] else 1.25) / 1e6
+            else:
+                usd += res["tokens"] * price.get("cache_read", price["input"] * 0.1) / 1e6
+        res["carried"] = max(len(later) - 1, 0)
+        res["usd"] = usd
+        t = tools.setdefault(res["tool"], {"tool": res["tool"], "calls": 0, "tokens": 0, "largest": 0,
+                                           "repeats": 0, "repeat_tokens": 0, "carried_tokens": 0, "usd": 0.0})
+        t["calls"] += 1
+        t["tokens"] += res["tokens"]
+        t["largest"] = max(t["largest"], res["tokens"])
+        t["carried_tokens"] += res["tokens"] * res["carried"]
+        t["usd"] += usd
+        if res["tool"] == "Read" and res["target"]:
+            key = (res["session"], res["agent"], res["target"])
+            if key in seen:
+                t["repeats"] += 1
+                t["repeat_tokens"] += res["tokens"]
+            seen[key] = True
+    return sorted(tools.values(), key=lambda t: -t["usd"])

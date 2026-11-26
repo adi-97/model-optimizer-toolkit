@@ -21,11 +21,11 @@ The test files are plain scripts (shared loop in `tests/runner.py`) that print P
 
 ```bash
 adtok classify "Fix the typo in the README"              # tier + route with the real classifier
-adtok serve [--config adtok.hybrid.toml] [--shadow]  # proxy + classify endpoint on :8787
+adtok serve [--config configs/adtok.hybrid.toml] [--shadow]  # proxy + classify endpoint on :8787
 adtok init <project> [--set tools.test_output=true] [--unset tools.read_guard]  # saves to .claude/adtok.toml, installs; uninstall reverses it
 adtok doctor <project>                                    # prefix tokens, cache invalidators, layer conflicts
 adtok skills <project>                                    # per-skill listing cost, body size, uses
-adtok ledger [usage|misses|ttl|compare|activity] --project <dir>  # cost from ~/.claude/projects transcripts
+adtok ledger [usage|misses|ttl|compare|activity|tools] --project <dir>  # cost from ~/.claude/projects transcripts
 adtok bench plan|run|report bench/core/suite.toml        # benchmark; results go outside the repo
 adtok stats --since 7d --by route                        # proxy usage ledger
 ```
@@ -40,7 +40,7 @@ Classifier training: `scripts/import_external.py` then `scripts/build_dataset.py
 - The hook path (`adtok.cli hook` -> `adtok.hybrid.hooks`) runs on every prompt or tool call: keep its imports light (no `adtok.proxy`, `tomllib` or `urllib.request` at import time; a test enforces this).
 - `adtok/hybrid/`: `install.py` applies a plan: `templates/agents/*.md` (tracked by hash so upgrades replace them), the `CLAUDE.md` block between `adtok` markers, settings/env/hooks merged into `.claude/settings.local.json` keeping any value the user set, and a manifest that `uninstall` reverses. Re-running `init` uninstalls first. `hooks.py` is the single dispatcher per event: `UserPromptSubmit` tier hint (fails open), `PreModelSwitch` cache guard, `PreToolUse` (allowlisted test-command wrapper, Read `limit`, Grep `head_limit`; copies every input field, skips auto mode, never edits output), `PreCompact` keep-list and `PostCompact` handoff note.
 - `adtok/digest.py`: stdin filter behind the test wrapper; above 8,000 characters it prints error lines + tail + the saved log path.
-- `adtok/ledger.py`: transcript reader (dedupe by message id + request id, subagent files, 1h/5m writes), `misses` (cache rebuilds with a cause) and `ttl_advice` (re-price real gaps under 5m vs 1h), `compare` (sessions before/after the manifest's `installed_at`) and `activity` (main vs subagent requests, compactions, and hook actions from `.claude/adtok-logs/activity.jsonl`, which `hooks.record` appends to only when a hook acts). `adtok/doctor.py`: offline prefix audit and lint rules. `adtok/skills.py`: skill discovery, listing cost after `skillOverrides`, use from transcripts, and the `skills.prune_unused` plan (never prunes skills under `skills/synced`). The core is stdlib-only; Laya/torch are the `classifier` extra, and `install.ps1`/`install.sh` wrap setup. Training: `docs/training.md`.
+- `adtok/ledger.py`: transcript reader (dedupe by message id + request id, subagent files, 1h/5m writes), `misses` (cache rebuilds with a cause) and `ttl_advice` (re-price real gaps under 5m vs 1h), `compare` (sessions before/after the manifest's `installed_at`) and `activity` (main vs subagent requests, compactions, and hook actions from `.claude/adtok-logs/activity.jsonl`, which `hooks.record` appends to only when a hook acts) and `tool_results`/`tool_summary` (tool-result size per tool, carried re-reads until compaction, repeat Reads). `adtok/doctor.py`: offline prefix audit and lint rules. `adtok/skills.py`: skill discovery, listing cost after `skillOverrides`, use from transcripts, and the `skills.prune_unused` plan (never prunes skills under `skills/synced`). The core is stdlib-only; Laya/torch are the `classifier` extra, and `install.ps1`/`install.sh` wrap setup. Training: `docs/training.md`.
 - `adtok/harness/`: suite TOML (`suite.py`), fresh workspace per run from git archive + patch or a copy (`workspace.py`), one proxy per run on a free port, killed by process handle (`runner.py`), hidden acceptance checks, and a report with mean ± sd and a noise test (`report.py`). Arms with `route_traffic = false` are measured from Claude Code's own `modelUsage`; arms that route through the proxy need `ANTHROPIC_API_KEY` unless the suite sets `allow_subscription_proxy = true`.
 - `bench/core/`: arms `baseline`, `concise`, `native`, `hybrid`, `ensemble`, `ensemble-tools`, `routed` (arms set `layers` overrides); the `bugfix-structured` task (planted bug in a `laya-model` copy) and the `greenfield-genexp` task (hidden checker in `check.py`).
 - `scripts/`: classifier dataset build (`import_external.py`, `build_dataset.py`) and evaluation (`evaluate.py`).
@@ -48,7 +48,7 @@ Classifier training: `scripts/import_external.py` then `scripts/build_dataset.py
 ## Conventions
 
 - No comments or docstrings in code. Explanations go in README or commit messages.
-- Prices, model IDs and Claude Code behaviour are as of November 2026; `reports/` has the sources.
+- Prices, model IDs and Claude Code behaviour are as of November 2026; `reports/research/` has the sources.
 - Layers may only change what enters the conversation for the first time. Never rewrite earlier messages, and register at most one adtok hook per event. Tool-output layers stay off by default until the benchmark shows a lower cost per accepted task. Re-check them before relying on them.
 - Default to measuring without the proxy. Routing a claude.ai subscription through a proxy is not explicitly permitted; use an API key for proxy runs.
 - Real benchmark runs spend plan usage or money. Ask before starting one.

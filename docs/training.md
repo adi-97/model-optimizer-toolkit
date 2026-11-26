@@ -100,6 +100,6 @@ adtok classify "Rename tmp to retry_count in utils/retry.py" "Migrate the auth l
 adtok serve                               # the hint hook calls http://127.0.0.1:8787/__adtok/classify
 ```
 
-The model path is `classifier_model` in `adtok.hybrid.toml` / `adtok.example.toml`. The default is `models/tier-full-v1`. `min_confidence` (default 0.6) moves an uncertain answer up one tier. Raise it to send more borderline tasks to the stronger model.
+The model path is `classifier_model` in `configs/adtok.hybrid.toml` / `configs/adtok.example.toml`. The default is `models/tier-full-v1`. `min_confidence` (default 0.6) moves an uncertain answer up one tier. Raise it to send more borderline tasks to the stronger model.
 
 To retrain after adding data, rerun steps 1 to 4 into a new folder (for example `models/tier-full-v2`). Compare it with `evaluate.py` against the same `data/eval.jsonl`, then point `classifier_model` at the better model.

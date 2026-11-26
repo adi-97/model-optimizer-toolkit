@@ -277,6 +277,27 @@ def cmd_ledger(args):
                 m["usd"], m["tokens"], m["model"][:18], "main" if m["agent"] == "main" else "subagent",
                 time.strftime("%m-%d %H:%M", time.localtime(m["ts"])), m["cause"]))
         return 0
+    if args.view == "tools":
+        results = ledger.tool_results(files, since=since)
+        summary = ledger.tool_summary(results, rows, compactions)
+        print("tool results (tokens estimated as chars/4; carried = later requests that re-read the result "
+              "before compaction):")
+        print("%-24s %6s %10s %9s %8s %10s %13s %9s" % ("tool", "calls", "tokens", "largest", "repeats",
+                                                        "repeat_tok", "carried_tok", "cost_$"))
+        for t in summary[:args.top]:
+            print("%-24s %6d %10d %9d %8d %10d %13d %9.3f" % (
+                t["tool"][:24], t["calls"], t["tokens"], t["largest"], t["repeats"], t["repeat_tokens"],
+                t["carried_tokens"], t["usd"]))
+        total = sum(r["cost"] for r in rows)
+        spent = sum(t["usd"] for t in summary)
+        print("tool results account for about $%.3f of $%.3f (%.0f%%)" % (spent, total,
+                                                                         100 * spent / total if total else 0))
+        print("largest results:")
+        for res in sorted(results, key=lambda x: -x["usd"])[:args.top]:
+            print("  $%6.3f %8d tok x%-4d %-10s %s" % (res["usd"], res["tokens"], res["carried"] + 1,
+                                                      res["tool"][:10], res["target"][:70]))
+        print("tool layers stay off until adtok bench shows a lower cost per accepted task")
+        return 0
     if args.view == "ttl":
         print("cache cost re-priced on your real request gaps:")
         for label, key, part in (("main conversation", "cache.ttl", [r for r in rows if r["agent"] == "main"]),
@@ -424,7 +445,7 @@ def main(argv=None):
     doctor.set_defaults(func=cmd_doctor)
 
     led = sub.add_parser("ledger", help="token and cost ledger from Claude Code transcripts")
-    led.add_argument("view", nargs="?", default="usage", choices=["usage", "misses", "ttl", "compare", "activity"])
+    led.add_argument("view", nargs="?", default="usage", choices=["usage", "misses", "ttl", "compare", "activity", "tools"])
     led.add_argument("--project", help="project directory (default: all projects)")
     led.add_argument("--session")
     led.add_argument("--since", default="all")

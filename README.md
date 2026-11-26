@@ -2,7 +2,7 @@
 
 One package that cuts and measures the token cost of Claude Code by stacking several techniques as layers. You get one install, one config file with a switch per layer, one ledger to measure the result and one conflict check. A benchmark shows whether a combination actually lowers dollars per accepted task.
 
-Why these layers: on Opus 5.5 and Sonnet 5.5 a cache read costs 0.05× input. The bill is driven by cache *writes*, output and context growth, not by bytes of tool output. Billed studies found that blanket output compression saves tokens and loses money. So the layers that shrink or protect the cache are on by default, and the tool-output layers stay off until the benchmark justifies them. Research and sources: [token reduction techniques](reports/Claude%20Code%20token%20reduction%20techniques.md) and [model routing hybrid](reports/Claude%20Code%20model%20routing%20hybrid.md).
+Why these layers: on Opus 5.5 and Sonnet 5.5 a cache read costs 0.05× input. The bill is driven by cache *writes*, output and context growth, not by bytes of tool output. Billed studies found that blanket output compression saves tokens and loses money. So the layers that shrink or protect the cache are on by default, and the tool-output layers stay off until the benchmark justifies them. Research and sources: [token reduction techniques](reports/research/token-reduction-techniques.md) and [model routing hybrid](reports/research/model-routing-hybrid.md).
 
 ## Install
 
@@ -119,6 +119,7 @@ Reads `~/.claude/projects/<project>/*.jsonl` and subagent transcripts. It de-dup
 - `ttl` replays each conversation's real request gaps under both cache lifetimes, separately for the main conversation and subagents, and prints the `adtok init --set cache.ttl=…` / `cache.subagent_ttl=…` to apply.
 - `compare` splits sessions at the install time (`installed_at` in `.claude/adtok.json`, else `~/.claude/adtok.json`; `--installed-at` overrides it) and shows sessions, requests, total, mean and median cost, cost per request and the subagent share on each side. A session counts by its first request. Sessions differ in size and task, so treat it as a trend; the benchmark is the controlled measurement. `--since-install` limits any view to requests after the install.
 - `activity` shows per session whether the layers did anything: main vs subagent requests and the subagents' cost share, compactions, and the hook actions logged to `.claude/adtok-logs/activity.jsonl` (tier hints, model-switch prompts, tool-input rewrites, handoff notes). Hooks write a line only when they act, and a failed write never blocks the hook.
+- `tools` sizes every tool result in the transcripts, per tool. Tokens are estimated as characters / 4. It counts how many later requests re-read each result before the next compaction, and prices that as one cache write plus cache reads. It also counts repeat Reads of the same file: Claude Code already dedupes unchanged full re-reads, so these are partial or changed re-reads. Check it before turning on a `tools.*` layer.
 
 Manifests written before this version have no `installed_at`; the next `adtok init` adds it, or pass `--installed-at`.
 
@@ -127,8 +128,8 @@ The transcript format is undocumented (field names observed on 2.1.29x–2.1.323
 ## Proxy (optional)
 
 ```bash
-adtok serve --config adtok.hybrid.toml -v    # observe only: keeps the agent's models, logs every request
-adtok serve --config adtok.example.toml -v   # route: simple -> Haiku (low), mid -> Sonnet (medium), complex -> Opus
+adtok serve --config configs/adtok.hybrid.toml -v    # observe only: keeps the agent's models, logs every request
+adtok serve --config configs/adtok.example.toml -v   # route: simple -> Haiku (low), mid -> Sonnet (medium), complex -> Opus
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787"; claude
 adtok stats --since 7d --by route
 ```
